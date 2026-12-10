@@ -1,7 +1,8 @@
 # Autograder
 
-The DIT-UPM autograder grades students' programming assignments on the department's own servers
-and records the scores in Classroom 50, without spending GitHub Actions minutes.
+The DIT-UPM autograder grades students' programming assignments on your own server, for one or
+more GitHub organizations (one per subject), and records the scores in Classroom 50, without
+spending GitHub Actions minutes.
 
 This repository holds the deployment stack and the documentation. The code is in:
 
