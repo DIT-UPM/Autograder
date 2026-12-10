@@ -8,7 +8,8 @@ improvising.
 
 The deployment stack and the documentation of the DIT-UPM autograder, a service that grades
 students' programming assignments (Classroom 50 and Python for now) in isolated containers and
-records the scores in Classroom 50.
+records the scores in Classroom 50. Each teacher or teaching team runs their own deployment; one
+deployment serves several subjects, each a GitHub organization with its own Classroom 50.
 
 Related repositories (all public, in the `DIT-UPM` organization):
 
@@ -26,7 +27,7 @@ docker-compose.yml     # published images, pinned versions
 .env.example           # every variable documented
 scripts/               # setup, backup, restore, stop, destroy
 docs/
-  deployment.md        # server, GitHub App creation, first start, upgrades
+  deployment.md        # server, a GitHub token per organization, first start, upgrades
   teacher-guide.md     # create an assignment, hidden tests, grading, scores
   security.md          # threat model, invariants and residual risks
   architecture.md      # layers, ports, how the pieces talk
