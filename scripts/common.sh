@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# shellcheck shell=bash
 # Shared by the scripts in this folder: run from the repository root and read .env.
 set -euo pipefail
 
