@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The autograder: web front end, API, PostgreSQL, the Docker socket proxy and the sandbox image.
+#
+#   scripts/setup.sh          # first time: creates .env with random secrets, and the data folders
+#   docker compose up -d      # the web front end at http://localhost:8080 (FRONT_PORT)
+#
+# Every image is pinned (docs/deployment.md, "Versions"); upgrading means changing them here, in a
+# release of this repository. All the state lives in PostgreSQL, whose data folder is
+# POSTGRES_DATA_DIR on the host: stopping and starting resumes where it was.
+name: autograder
+
+# The image student code runs in: pulled by the `sandbox` service, used by the back end.
+x-sandbox-image: &sandbox-image ghcr.io/dit-upm/autograder-sandbox-python:0.2.1
+
+services:
+  front:
+    image: ghcr.io/dit-upm/autograder-front:0.1.0
+    container_name: autograder-front
+    environment:
+      BACKEND_URL: http://back:8000
+    ports:
+      - "${FRONT_BIND:-127.0.0.1}:${FRONT_PORT:-8080}:8080"
+    depends_on:
+      back:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /etc/nginx/conf.d:uid=101,gid=101
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [web]
+    restart: unless-stopped
+
+  back:
+    image: ghcr.io/dit-upm/autograder-back:0.2.1
+    container_name: autograder-back
+    # The GitHub tokens (GITHUB_TOKEN_<ORG>), GRADER_API_TOKEN and the tuning variables.
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://grader:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/grader
+      DOCKER_HOST: tcp://docker-proxy:2375
+      SANDBOX_TYPE: docker
+      SANDBOX_IMAGE: *sandbox-image
+      GRADER_WORK_DIR: /var/lib/grader
+    # Only from this machine by default: the API docs (/docs) and automation with the bearer
+    # token. The web front end reaches the back end through the `web` network, not this port.
+    ports:
+      - "${BACK_BIND:-127.0.0.1}:${BACK_PORT:-8000}:8000"
+    # No volume: /var/lib/grader only holds a template cache and temporary copies of
+    # submissions, rebuilt on demand.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docker-proxy:
+        condition: service_started
+      sandbox:
+        condition: service_completed_successfully
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [web, data, docker_api]
+    restart: unless-stopped
+    stop_grace_period: 60s   # time to finish and save pending scores
+
+  # Not a running service: it only pulls the sandbox image, so that it is on this machine before
+  # the back end starts. The back end creates a container from it for every submission.
+  sandbox:
+    image: *sandbox-image
+    entrypoint: ["true"]
+    network_mode: none
+    restart: "no"
+
+  # The back end never gets the Docker socket itself: this proxy only lets through what it needs
+  # (create, copy into, start, exec and remove containers; inspect images). Docker's socket is
+  # root-equivalent on the host, so this limits what a compromised back end could do.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    container_name: autograder-docker-proxy
+    environment:
+      CONTAINERS: 1
+      EXEC: 1
+      IMAGES: 1
+      POST: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker_api]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    container_name: autograder-postgres
+    environment:
+      POSTGRES_USER: grader
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: grader
+    volumes:
+      - ${POSTGRES_DATA_DIR:-./data/postgres}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U grader -d grader"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [data]
+    restart: unless-stopped
+
+  # Optional web console for the database: docker compose --profile admin up -d
+  pgadmin:
+    image: dpage/pgadmin4:9.20.0@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077
+    container_name: autograder-pgadmin
+    profiles: ["admin"]
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-change-me}
+    volumes:
+      - ${PGADMIN_DATA_DIR:-./data/pgadmin}:/var/lib/pgadmin   # owned by uid 5050 (setup.sh)
+    networks: [data]
+    restart: unless-stopped
+
+networks:
+  # The front end and the back end.
+  web:
+  # The back end, PostgreSQL and pgAdmin.
+  data:
+  # Only the back end and the socket proxy are on it, and it has no way out.
+  docker_api:
+    internal: true
